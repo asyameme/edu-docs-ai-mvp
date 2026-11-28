@@ -74,6 +74,11 @@ def _rpd_alignment_summary(issue):
             if isinstance(source.get("outcome_text"), str)
             else None
         ),
+        "outcome_kind": (
+            source.get("outcome_kind")
+            if isinstance(source.get("outcome_kind"), str)
+            else None
+        ),
         "classification": classification,
         "reason": source.get("reason") if isinstance(source.get("reason"), str) else None,
         "course_evidence": _evidence_list(
