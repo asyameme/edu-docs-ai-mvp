@@ -133,6 +133,8 @@ class RpdAlignmentEvidenceItem(Contract):
 class RpdAlignmentSummary(Contract):
     outcome_id: str | None = None
     outcome_text: str | None = None
+    # Вид освоения результата (знает/умеет/владеет) — контекст для карточки.
+    outcome_kind: str | None = None
     classification: Literal["supported", "gap", "uncertain", "invalid"] | None = None
     reason: str | None = None
     # Детали свидетельств, на которые ссылается пояснение модели:
