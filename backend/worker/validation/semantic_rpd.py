@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from typing import Any, Mapping, Sequence
 
@@ -125,11 +126,50 @@ def _finding(
     if outcome is not None:
         evidence["outcome_id"] = outcome.get("local_id")
         evidence["outcome_text"] = outcome.get("text")
+        if outcome.get("kind"):
+            evidence["outcome_kind"] = outcome.get("kind")
     if refs:
         evidence["source_refs"] = refs
     if extra:
         evidence.update(extra)
     return {"code": code, "status": "needs_review", "message": message, "evidence": evidence}
+
+
+_EVIDENCE_TOKEN = re.compile(r"(?<![\w-])(LO|C|A)-?\d+(?![\w-])")
+
+
+def _humanise_evidence_ids(
+    text: str,
+    course_items: Sequence[Mapping[str, Any]],
+    assessment_entries: Sequence[Mapping[str, Any]],
+    outcomes: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """Заменить служебные идентификаторы (C001, A007, LO-009) в тексте модели
+    на исходные данные: тему, средство оценивания с индикатором, результат.
+    Неизвестные идентификаторы остаются как есть."""
+
+    replacements = {}
+    for item in course_items:
+        token = str(item.get("id") or "")
+        if _EVIDENCE_TOKEN.fullmatch(token):
+            replacements[token] = _course_description(item)
+    for entry in assessment_entries:
+        token = str(entry.get("id") or "")
+        if _EVIDENCE_TOKEN.fullmatch(token):
+            replacements[token] = _assessment_description(entry)
+    for outcome in outcomes:
+        token = str(outcome.get("local_id") or "")
+        if _EVIDENCE_TOKEN.fullmatch(token):
+            text_value = str(outcome.get("text") or "").strip()
+            if text_value:
+                replacements[token] = f"результат «{text_value[:120]}»"
+
+    def substitute(match: re.Match) -> str:
+        token = match.group(0)
+        replacement = replacements.get(token) or replacements.get(token.upper())
+        return replacement if replacement else token
+
+    return _EVIDENCE_TOKEN.sub(substitute, text)
 
 
 def _course_description(item: Mapping[str, Any]) -> str:
@@ -184,9 +224,11 @@ def _alignment_message(
         _assessment_description(item) for item in details["assessment_evidence"]
     )
     outcome_text = str(outcome.get("text") or "Формулировка не извлечена").rstrip().rstrip(".;")
+    kind = str(outcome.get("kind") or "").strip()
+    kind_note = f", {kind}" if kind else ""
     lines = [
         f"{heading}. Дисциплина: {discipline}.",
-        f"Результат обучения (раздел 1.3): {outcome_text}.",
+        f"Результат обучения (раздел 1.3{kind_note}): «{outcome_text}».",
     ]
     for label, selected, examples, describe in (
         ("Содержание (раздел 2)", topics, course_examples, _course_description),
@@ -571,8 +613,18 @@ def evaluate_rpd_alignment(
                     }
                     for entry in cited_assessment_entries
                 ][:5],
-                "reason": _format_review_reason(item.get("summary"), reason)
-                if status in {"gap", "uncertain"} else reason,
+                "reason": _humanise_evidence_ids(
+                    _format_review_reason(item.get("summary"), reason)
+                    if status in {"gap", "uncertain"}
+                    else reason,
+                    course_items,
+                    [
+                        entry
+                        for entries in assessment_by_competency.values()
+                        for entry in entries
+                    ],
+                    outcomes,
+                ),
             }
             if status == "supported" and cited_course_ids and cited_assessment_ids:
                 continue

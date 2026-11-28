@@ -152,6 +152,7 @@ export type ReviewVariant = {
 export type RpdAlignmentSummary = {
   outcome_id: string | null;
   outcome_text: string | null;
+  outcome_kind?: string | null;
   classification: "supported" | "gap" | "uncertain" | "invalid" | null;
   reason: string | null;
   course_evidence?: Array<{ id?: string; topic?: string; activity?: string }> | null;

@@ -249,7 +249,7 @@ def test_r11_message_preserves_long_explanation_and_normalizes_punctuation(endin
         'course_evidence': [], 'assessment_evidence': [], 'reason': reason,
     }, 'РПД')
     assert reason in message
-    assert 'Обосновывать решения.\n' in message
+    assert "«Обосновывать решения" in message
 
 
 @pytest.mark.parametrize("summary", [None, "", "  ", 42])
@@ -263,4 +263,54 @@ def test_r11_summary_preserves_connected_reason():
     reason = "Первое предложение.\n\nВторой абзац: подробности."
     assert _format_review_reason(" Неясен формат экзамена. ", reason) == (
         "Краткое описание: Неясен формат экзамена.\n\n" + reason
+    )
+
+
+def test_internal_evidence_ids_are_replaced_with_source_data():
+    """Служебные коды C/A/LO в тексте пояснения заменяются исходными данными."""
+    from worker.validation.semantic_rpd import _humanise_evidence_ids
+
+    course_items = [
+        {"id": "C001", "topic": "Числа, последовательности и функции", "activity": "лекции"},
+        {"id": "C004", "topic": "Предел и непрерывность", "activity": "практические занятия"},
+        {"id": "C007", "topic": "Дифференцируемость", "activity": "лекции"},
+    ]
+    assessment_entries = [
+        {"id": "A007", "indicator_code": "УК-1.5",
+         "indicator_text": "Грамотно, логично, аргументированно формирует суждения",
+         "assessment_tool": "Список вопросов для экзамена"},
+    ]
+    outcomes = [
+        {"local_id": "LO-001", "text": "умеет: строить устную речь", "kind": "умеет"},
+    ]
+    text = (
+        "Содержание включает лекции и практикум (C001, C004, C007). "
+        "В разделе 3 представлен индикатор (A007). "
+        "Связь с LO-001 обсуждалась выше; неизвестный id C999 не заменяется."
+    )
+
+    result = _humanise_evidence_ids(text, course_items, assessment_entries, outcomes)
+
+    assert "«Числа, последовательности и функции» (лекции)" in result
+    assert "«Предел и непрерывность» (практические занятия)" in result
+    assert "«Список вопросов для экзамена» — индикатор УК-1.5" in result
+    assert "результат «умеет: строить устную речь»" in result
+    assert "C001" not in result and "A007" not in result and "LO-001" not in result
+    assert "C999" in result  # неизвестный идентификатор не трогается
+
+
+def test_alignment_message_quotes_outcome_with_kind():
+    """Результат обучения приводится с видом освоения и в кавычках-цитате."""
+    from worker.validation.semantic_rpd import _alignment_message
+
+    message = _alignment_message(
+        "uncertain",
+        {"text": "аргументировано, логически верно строить устную речь", "kind": "умеет"},
+        {"course_evidence": [], "assessment_evidence": [], "reason": "Недостаточно сведений."},
+        "Математический анализ",
+    )
+
+    assert (
+        "Результат обучения (раздел 1.3, умеет): "
+        "«аргументировано, логически верно строить устную речь»." in message
     )

@@ -2053,7 +2053,13 @@ function App() {
                                         <li key={issue.id}>
                                           <span className={`r11-verdict r11-verdict--${alignment?.classification ?? "unknown"}`}>{verdict}</span>
                                           <div>
-                                            <p><b>В РПД заявлено:</b> {alignment?.outcome_text || "Формулировка не приведена в отчёте."}</p>
+                                            <p>
+                                              <b>
+                                                В РПД заявлено
+                                                {alignment?.outcome_kind ? ` (${alignment.outcome_kind})` : ""}:
+                                              </b>{" "}
+                                              «{alignment?.outcome_text || "Формулировка не приведена в отчёте."}»
+                                            </p>
                                             {alignment?.reason?.startsWith("Краткое описание: ") && alignment.reason.includes("\n\n") ? (
                                               <>
                                                 <p><b>Краткое описание:</b> {alignment.reason.split("\n\n")[0].slice("Краткое описание: ".length)}</p>
