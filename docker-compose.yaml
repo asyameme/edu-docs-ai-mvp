@@ -1,7 +1,7 @@
 name: education-backend
 
 x-backend: &backend
-  image: education-pr83-backend:stage2
+  image: education-backend:stage2
   environment: &backend-env
     POSTGRES_HOST: postgres
     POSTGRES_DB: education
@@ -34,7 +34,7 @@ x-backend: &backend
 
 services:
   frontend:
-    image: education-pr83-frontend:stage2
+    image: education-frontend:stage2
     build: ./frontend
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
