@@ -29,6 +29,31 @@ def read_findings_page(pool, program_id, version_id, *, limit=10, after=None, st
                 (program_id, version_id),
             ).fetchone()
             check_id = latest["id"] if latest else None
+        if not check_id:
+            # Правка чатом создаёт версию без собственной проверки: находим
+            # последнюю завершённую проверку в цепочке родительских версий —
+            # её находки ещё описывают текущие документы. Тот же спуск, что у
+            # get_validation_findings в read_adapter.
+            ancestor = cur.execute(
+                """SELECT c.id
+                   FROM processing_jobs c
+                   JOIN program_versions v ON v.id = c.checked_version_id
+                   WHERE c.program_id=%s AND c.type='validate'
+                     AND c.parameters->>'purpose'='check'
+                     AND c.parameters->>'manual_rule_codes' IS NULL
+                     AND c.report->>'outcome'='completed'
+                     AND c.checked_version_id IN (
+                       WITH RECURSIVE chain AS (
+                         SELECT id, parent_version_id FROM program_versions WHERE id=%s
+                         UNION ALL
+                         SELECT p.id, p.parent_version_id FROM program_versions p
+                         JOIN chain ch ON p.id = ch.parent_version_id
+                       ) SELECT id FROM chain
+                     )
+                   ORDER BY c.created_at DESC, c.id DESC LIMIT 1""",
+                (program_id, version_id),
+            ).fetchone()
+            check_id = ancestor["id"] if ancestor else None
         job_ids = [UUID(str(j)) for j in (review_id, check_id) if j]
         rows = cur.execute(
             """SELECT id,job_id,rule_code,type,severity,status,

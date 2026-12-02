@@ -422,6 +422,7 @@ class PostgresChatReadPort:
             review_id = review.get("review_id")
             confirmation = review.get("confirmation") or {}
             check_job_id = confirmation.get("check_job_id")
+            checked_versions = [version_id]
             if not check_job_id:
                 latest_check = conn.execute(
                     """SELECT id FROM processing_jobs WHERE program_id=%s
@@ -433,22 +434,49 @@ class PostgresChatReadPort:
                     (program_id, version_id),
                 ).fetchone()
                 check_job_id = latest_check[0] if latest_check else None
+                if not check_job_id:
+                    # Правка чатом создаёт версию без собственной проверки:
+                    # поднимаемся по родительским версиям к последней завершённой
+                    # проверке — её находки ещё описывают текущие документы.
+                    ancestor = conn.execute(
+                        """SELECT c.id, c.checked_version_id
+                           FROM processing_jobs c
+                           JOIN program_versions v ON v.id = c.checked_version_id
+                           WHERE c.program_id=%s AND c.type='validate'
+                             AND c.parameters->>'purpose'='check'
+                             AND c.parameters->>'manual_rule_codes' IS NULL
+                             AND c.report->>'outcome'='completed'
+                             AND c.checked_version_id IN (
+                               WITH RECURSIVE chain AS (
+                                 SELECT id, parent_version_id FROM program_versions WHERE id=%s
+                                 UNION ALL
+                                 SELECT p.id, p.parent_version_id FROM program_versions p
+                                 JOIN chain ch ON p.id = ch.parent_version_id
+                               ) SELECT id FROM chain
+                             )
+                           ORDER BY c.created_at DESC, c.id DESC LIMIT 1""",
+                        (program_id, version_id),
+                    ).fetchone()
+                    if ancestor:
+                        check_job_id, checked_version = ancestor[0], ancestor[1]
+                        checked_versions.append(checked_version)
 
             job_ids = [UUID(str(value)) for value in (review_id, check_job_id) if value]
+            version_filter = [UUID(str(value)) for value in dict.fromkeys(checked_versions)]
             if job_ids:
                 rows = conn.execute(
                     """SELECT id,job_id,rule_code,type,severity,status,details
                        FROM validation_issues WHERE program_id=%s
-                       AND (version_id=%s OR job_id=ANY(%s))
+                       AND (version_id=ANY(%s) OR job_id=ANY(%s))
                        ORDER BY created_at DESC,id LIMIT %s""",
-                    (program_id, version_id, job_ids, limit),
+                    (program_id, version_filter, job_ids, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     """SELECT id,job_id,rule_code,type,severity,status,details
-                       FROM validation_issues WHERE program_id=%s AND version_id=%s
+                       FROM validation_issues WHERE program_id=%s AND version_id=ANY(%s)
                        ORDER BY created_at DESC,id LIMIT %s""",
-                    (program_id, version_id, limit),
+                    (program_id, version_filter, limit),
                 ).fetchall()
 
         decisions = {
@@ -465,6 +493,13 @@ class PostgresChatReadPort:
         for row in rows:
             issue_id, job_id, rule_code, issue_type, severity, status, details = row
             details = details or {}
+            if (
+                str(job_id) == str(review_id)
+                and details.get("requires_decision")
+                and str(issue_id) in decisions
+            ):
+                # Решённый конфликт прошлой подготовки — не актуальная проблема.
+                continue
             if (
                 has_current_check
                 and review_id
