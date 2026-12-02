@@ -382,6 +382,72 @@ def recalculate_calculated_totals(
     return extra
 
 
+def expand_profile_siblings(
+    snapshot: SnapshotV2, changes: list[ApprovedChange]
+) -> list[ApprovedChange]:
+    """Разлить правки видов нагрузки на другие профили той же дисциплины.
+
+    В многопрофильной РПД строка «ИТОГО» каждого профиля — отдельная сущность
+    с одинаковым названием дисциплины. Пользователь правит нагрузку
+    дисциплины, а не одного профиля: если у сиблинга тот же документ, то же
+    поле и то же исходное значение, правка добавляется и ему — иначе строки
+    «ИТОГО» документа расходятся, как произошло на живых данных
+    («Глубокое обучение»: ИТОГО ТОП = 28 при ИТОГО СТАНДАРТ = 38).
+    Профили с другим текущим значением сознательно не трогаются: расхождение
+    может быть намеренным.
+    """
+
+    expanded: list[ApprovedChange] = []
+    # Все уже предложенные цели: предложенные оба профиля не дублируются.
+    present = {
+        (change.target_kind, change.target_id, change.field_path) for change in changes
+    }
+    for change in changes:
+        expanded.append(change)
+        is_component = change.field_path.startswith(HOURS_COMPONENT_PREFIX)
+        if not is_component or change.target_kind != "entity":
+            continue
+        target = next(
+            (
+                item
+                for item in snapshot.entities
+                if item.id == change.target_id and item.kind == "discipline"
+            ),
+            None,
+        )
+        name = target.attributes.get("name") if target else None
+        if target is None or not name:
+            continue
+        for other in snapshot.entities:
+            if (
+                other.id == change.target_id
+                or other.kind != "discipline"
+                or other.attributes.get("name") != name
+                or (change.target_kind, other.id, change.field_path) in present
+            ):
+                continue
+            current = read_attribute(snapshot, "entity", other.id, change.field_path)
+            if current is None or not _json_equal(current, change.expected_old_value):
+                continue
+            links = _evidence_links(snapshot, "entity", other.id, change.field_path)
+            if not links:
+                continue
+            present.add(("entity", other.id, change.field_path))
+            expanded.append(
+                ApprovedChange(
+                    target_kind="entity",
+                    target_id=other.id,
+                    field_path=change.field_path,
+                    expected_old_value=change.expected_old_value,
+                    new_value=change.new_value,
+                    reason=(f"{change.reason} (тот же вид нагрузки "
+                            f"профиля «{name}»)"),
+                    evidence_ref_ids=tuple(dict.fromkeys(link.source_ref_id for link in links)),
+                )
+            )
+    return expanded
+
+
 def plan_approved_changes(snapshot: SnapshotV2, proposal: ChangeProposal) -> list[ApprovedChange]:
     """Проверить предложение целиком против снимка и вернуть правки к применению.
 
@@ -391,6 +457,7 @@ def plan_approved_changes(snapshot: SnapshotV2, proposal: ChangeProposal) -> lis
     """
 
     errors: list[str] = []
+    calculated_totals: list[ProposedAttributeChange] = []
     approved: dict[tuple[TargetKind, UUID, str], ApprovedChange] = {}
     for change in proposal.changes:
         label = f"{change.target_kind} {change.target_id}"
@@ -421,7 +488,11 @@ def plan_approved_changes(snapshot: SnapshotV2, proposal: ChangeProposal) -> lis
             )
             continue
         if any(link.observed_value.get("calculated") for link in links):
-            errors.append("Общий объём вычисляется из отдельных граф нагрузки. Измените эти графы.")
+            # Вычисляемый итог — сумма видов, ячейки в документе у него нет.
+            # Модель иногда кладёт его в план рядом с правками видов; итог всё
+            # равно пересчитает recalculate_calculated_totals, поэтому согласную
+            # правку отбрасываем молча, противоречащую — отклоняем.
+            calculated_totals.append(change)
             continue
         if field_path.startswith(HOURS_COMPONENT_PREFIX) and any(
             link.observed_value.get("cell_text") is not None for link in links
@@ -459,6 +530,32 @@ def plan_approved_changes(snapshot: SnapshotV2, proposal: ChangeProposal) -> lis
             reason=change.reason,
             evidence_ref_ids=tuple(dict.fromkeys(link.source_ref_id for link in links)),
         )
+    for change in calculated_totals:
+        entity = next(
+            (item for item in snapshot.entities if item.id == change.target_id), None
+        )
+        kinds = dict(entity.attributes.get("hours_by_kind") or {}) if entity else {}
+        for approved_change in approved.values():
+            if (
+                approved_change.target_kind == "entity"
+                and approved_change.target_id == change.target_id
+                and approved_change.field_path.startswith(HOURS_COMPONENT_PREFIX)
+            ):
+                token = _unescape(
+                    approved_change.field_path[len(HOURS_COMPONENT_PREFIX):]
+                )
+                kinds[token] = approved_change.new_value
+        expected = sum(
+            value
+            for value in kinds.values()
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        )
+        if not _json_equal(change.new_value, expected):
+            errors.append(
+                f"общий объём часов: предложено {change.new_value!r}, а по видам "
+                f"нагрузки после правок получается {expected!r}. Итог рассчитывается "
+                "автоматически: правьте виды нагрузки, а не итог."
+            )
     if errors:
         raise ProposalApplicationError("Предложение отклонено:\n" + "\n".join(errors))
     return list(approved.values())

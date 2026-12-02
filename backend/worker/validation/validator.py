@@ -1231,6 +1231,19 @@ def _competency_link_differences(group, *, aliases=None):
             ]
             if not matched:
                 continue
+            # Дисциплина может занимать несколько строк одного семестра
+            # (развёртка практики по подразделам): если списки кодов у строк
+            # совпадают, сравнение не зависит от выбора строки — оставляем одну.
+            rows_by_semester: dict[Any, list[Any]] = defaultdict(list)
+            for plan, i, row in matched:
+                codes = sorted({_code(rel["dst_key"]) for _, rel in competency_links_for_row(plan.data, "curriculum_items", i)})
+                rows_by_semester[row["semester"]].append((plan, i, row, codes))
+            matched = []
+            for rows_same in rows_by_semester.values():
+                if len({tuple(codes) for _, _, _, codes in rows_same}) == 1:
+                    matched.append(rows_same[0][:3])
+                else:
+                    matched.extend(rows_same[i][:3] for i in range(len(rows_same)))
             for plan, i, _ in matched:
                 plan_usage[id(plan), i] += 1
             checks += 1

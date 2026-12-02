@@ -30,6 +30,7 @@ from .docx_patch import (
     patch_docx_bytes,
     read_area_text,
     read_row_cells,
+    read_table_cells,
 )
 from .generator import SourceDocx
 from .package import DocumentType
@@ -431,6 +432,7 @@ def build_generation_documents(
             "Свидетельства ссылаются на документы вне пакета: " + ", ".join(sorted(missing))
         )
     documents = {document_id: item.content for document_id, item in original_index.items()}
+    planned = expand_workload_mirrors(documents, planned)
     resolved = resolve_planned_patches(documents, planned, unresolved)
     return [
         SourceDocx(
@@ -442,6 +444,56 @@ def build_generation_documents(
         )
         for document in originals
     ]
+
+
+def expand_workload_mirrors(
+    documents: Mapping[str, bytes], planned: Mapping[str, Sequence[PlannedPatch]]
+) -> dict[str, list[PlannedPatch]]:
+    """Дополнить правки видов нагрузки параллельными ячейками таблицы.
+
+    В таблице нагрузки РПД значение вида повторяется в строке семестра и в
+    строке «ИТОГО» своего профиля; свидетельство у поля одно — обычно ячейка
+    «ИТОГО». Ячейка строки семестра без свидетельства оставалась нетронутой,
+    и документ становился внутренне противоречивым (семестр 60, ИТОГО 50).
+    Правку переносим на все ячейки того же столбца таблицы с тем же текстом,
+    кроме строк, уже занятых другими правками: отличающееся значение (как
+    практические 28 против 38 в исходнике) — осознанное расхождение, его не
+    трогаем.
+    """
+
+    expanded: dict[str, list[PlannedPatch]] = {}
+    for document_id, patches in planned.items():
+        document = documents.get(document_id)
+        claimed = {
+            (patch.source_ref.get("table"), patch.source_ref.get("row"))
+            for patch in patches
+            if isinstance(patch.source_ref.get("table"), int)
+            and isinstance(patch.source_ref.get("row"), int)
+        }
+        additions: list[PlannedPatch] = []
+        for patch in patches:
+            ref = patch.source_ref
+            if (
+                document is None
+                or not patch.change.field_path.startswith("/attributes/hours_by_kind/")
+                or not (
+                    isinstance(ref.get("table"), int)
+                    and isinstance(ref.get("row"), int)
+                    and isinstance(ref.get("col"), int)
+                )
+            ):
+                continue
+            for row, _col, text in read_table_cells(document, ref["table"]):
+                if (
+                    row == ref["row"]
+                    or (ref["table"], row) in claimed
+                    or text.strip() != patch.old_text.strip()
+                ):
+                    continue
+                claimed.add((ref["table"], row))
+                additions.append(replace(patch, source_ref={**ref, "row": row}))
+        expanded[document_id] = patches + additions
+    return expanded
 
 
 def with_document_changes(

@@ -119,3 +119,54 @@ class CompetencyRulesTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+    def test_01_same_semester_rows_with_identical_codes_are_collapsed(self):
+        """Практика на два подраздела: дубли-строки плана не ломают сверку кодов."""
+        row_ref = lambda row: {'file': 'УП.docx', 'table': 1, 'row': row}
+        rel = lambda row, code: {'src_entity': 'curriculum_item', 'src_key': 'D',
+            'dst_entity': 'competency', 'dst_key': code, 'kind': 'формирует',
+            'source_ref': row_ref(row)}
+        plan = document('curriculum',
+            curriculum_items=[
+                {'discipline_name': 'D', 'semester': 1, 'source_ref': row_ref(5)},
+                {'discipline_name': 'D', 'semester': 1, 'source_ref': row_ref(6)},
+            ],
+            relations=[rel(5, 'A'), rel(6, 'A')],
+            competencies=[{'code': 'A'}])
+        rpd = document('rpd', competencies=[{'code': 'A'}],
+            disciplines=[{'name': 'D', 'semesters': [1]}],
+            relations=[{'src_entity': 'discipline', 'src_key': 'D',
+                'dst_entity': 'competency', 'dst_key': 'A', 'kind': 'формирует'}])
+
+        # Дубли-строки с одинаковыми кодами схлопываются: сверки не блокирует.
+        r = graph_r01([plan, rpd])
+        self.assertNotIn('competency_links_incomplete', [f.code for f in r.findings])
+
+        # А расхождение кодов с РПД при этом сравнивается штатно.
+        rpd['relations'][0]['dst_key'] = 'B'
+        r = graph_r01([plan, rpd])
+        self.assertIn('competency_relation_mismatch', [f.code for f in r.findings])
+        self.assertNotIn('competency_links_incomplete', [f.code for f in r.findings])
+
+
+    def test_01_same_semester_rows_with_different_codes_stay_ambiguous(self):
+        """Две строки одного семестра с разными кодами — честная неоднозначность."""
+        row_ref = lambda row: {'file': 'УП.docx', 'table': 1, 'row': row}
+        rel = lambda row, code: {'src_entity': 'curriculum_item', 'src_key': 'D',
+            'dst_entity': 'competency', 'dst_key': code, 'kind': 'формирует',
+            'source_ref': row_ref(row)}
+        plan = document('curriculum',
+            curriculum_items=[
+                {'discipline_name': 'D', 'semester': 1, 'source_ref': row_ref(5)},
+                {'discipline_name': 'D', 'semester': 1, 'source_ref': row_ref(6)},
+            ],
+            relations=[rel(5, 'A'), rel(6, 'B')],
+            competencies=[{'code': code} for code in ('A', 'B')])
+        rpd = document('rpd', competencies=[{'code': 'A'}],
+            disciplines=[{'name': 'D', 'semesters': [1]}],
+            relations=[{'src_entity': 'discipline', 'src_key': 'D',
+                'dst_entity': 'competency', 'dst_key': 'A', 'kind': 'формирует'}])
+
+        findings = graph_r01([plan, rpd]).findings
+        incomplete = next(f for f in findings if f.code == 'competency_links_incomplete')
+        self.assertEqual(incomplete.evidence['ambiguous_semesters'], [1])
+        self.assertNotIn('competency_relation_mismatch', [f.code for f in findings])

@@ -763,6 +763,34 @@ def cell_has_vertical_merge(document: bytes, table: int, row: int, column: int) 
     return cells[number - 1].find(f"{W}tcPr/{W}vMerge") is not None
 
 
+def read_table_cells(document: bytes, table: object) -> tuple[tuple[int, int, str], ...]:
+    """Все ячейки таблицы: (row, col, текст) в порядке документа.
+
+    Внутри ячейки абзацы соединяются переносом строки; текст объединяется
+    по фрагментам в порядке документа.
+    """
+
+    root = _document_root(document)
+    body = root.find(f"{W}body")
+    if body is None:
+        raise DocxPatchError("В DOCX не найдено тело документа")
+    tables = body.findall(f"{W}tbl")
+    table_number = _positive_int(table, "table")
+    if table_number > len(tables):
+        raise DocxPatchError(
+            f"Таблица #{table_number} из source_ref не найдена; в документе {len(tables)} таблиц"
+        )
+    cells = []
+    for row_index, row in enumerate(tables[table_number - 1].findall(f"{W}tr"), 1):
+        for col_index, cell in enumerate(row.findall(f"{W}tc"), 1):
+            text = "\n".join(
+                "".join(node.text or "" for node in paragraph.iter(f"{W}t"))
+                for paragraph in cell.findall(f"{W}p")
+            )
+            cells.append((row_index, col_index, text))
+    return tuple(cells)
+
+
 def read_area_text(document: bytes, source_ref: Mapping[str, object]) -> tuple[str, ...]:
     """Return the visible text of each paragraph selected by ``source_ref``.
 

@@ -89,6 +89,37 @@ class InvalidCoverageObservation(ValueError):
 
 _EVIDENCE_ID_IN_TEXT = re.compile(r"\bE[0-9]+\b")
 
+_KIND_LABELS = {
+    "learning_outcome": "результат обучения",
+    "indicator": "индикатор",
+    "assessment_tool": "оценочное средство",
+    "course_content": "тема занятия",
+    "practice_stage": "этап практики",
+    "document_section": "раздел документа",
+    "curriculum_mapping": "связь с учебным планом",
+}
+
+
+def _humanise_coverage_reason(reason: str, model_group: Mapping[str, Any]) -> str:
+    """Заменяет служебные идентификаторы свидетельств человеческими подписями.
+
+    Модель обязана цитировать свидетельства кодами E… (это проверяется), но
+    пользователю коды не нужны: в тексте резюме каждый код заменяется видом
+    свидетельства и документом, из которого оно взято.
+    """
+    items = {item["id"]: item for item in model_group["evidence"]}
+    labels = model_group.get("documents", {})
+
+    def replace(match: re.Match[str]) -> str:
+        item = items.get(match.group(0))
+        if item is None:
+            return match.group(0)
+        kind = _KIND_LABELS.get(item["kind"], item["kind"])
+        document = labels.get(item["document"], item["document"])
+        return f"{kind} ({document})"
+
+    return re.sub(r"\bE\d+\b", replace, reason)
+
 
 @dataclass(frozen=True)
 class CoverageDocument:
@@ -949,6 +980,7 @@ def evaluate_competency_coverage(
                 })
                 continue
             status, reason, cited = fields
+            reason = _humanise_coverage_reason(reason, model_groups_by_id[group_id])
             summaries.append({
                 "competency_code": code, "status": status, "reason": reason.strip()[:700],
             })
