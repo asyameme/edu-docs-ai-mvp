@@ -269,3 +269,22 @@ def test_invalid_conclusion_retries_only_the_conclusion():
         coverage.SYNTHESIS_PROMPT, coverage.SYNTHESIS_RETRY_PROMPT,
     ]
     assert conclusions[0][1] == conclusions[1][1]
+
+
+def test_summary_reason_replaces_internal_evidence_ids():
+    def evaluator(body, options):
+        group = body["competency_groups"][0]
+        topic = next(item for item in group["evidence"] if item["kind"] == "course_content")
+        return {"results": [{
+            "group_id": group["group_id"], "status": "supported",
+            "reason": f"Подтверждено темой {topic['id']} из документа.",
+            "evidence_ids": [topic["id"]],
+        }]}
+
+    checks, findings, summaries = coverage.evaluate_competency_coverage(
+        _documents(topics=["Анализ данных"]), llm_config=CONFIG, evaluator=evaluator,
+    )
+
+    assert (checks, findings) == (1, [])
+    assert summaries and "E0" not in summaries[0]["reason"]
+    assert "тема занятия" in summaries[0]["reason"]

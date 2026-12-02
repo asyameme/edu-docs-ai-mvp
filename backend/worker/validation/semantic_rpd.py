@@ -135,7 +135,9 @@ def _finding(
     return {"code": code, "status": "needs_review", "message": message, "evidence": evidence}
 
 
-_EVIDENCE_TOKEN = re.compile(r"(?<![\w-])(LO|C|A)-?\d+(?![\w-])")
+# С и А — кириллические омоглифы латиницы: модель пишет коды в обоих алфавитах.
+_EVIDENCE_TOKEN = re.compile(r"(?<![\w-])(?:LO|[\u0421C\u0410A])-?\d+(?![\w-])")
+_HOMOGLYPHS = str.maketrans({"А": "A", "С": "C", "Е": "E"})
 
 
 def _humanise_evidence_ids(
@@ -164,10 +166,34 @@ def _humanise_evidence_ids(
             if text_value:
                 replacements[token] = f"результат «{text_value[:120]}»"
 
+    def expand_range(match: re.Match) -> str:
+        """Диапазон «C001-C009» — перечислением известных тем, а не кодом."""
+        prefix = match.group(1).translate(_HOMOGLYPHS)
+        start, end = int(match.group(2)), int(match.group(3))
+        if end <= start or end - start > 24:
+            return match.group(0)
+        descriptions = []
+        for number in range(start, end + 1):
+            description = replacements.get(f"{prefix}{number:03d}")
+            if description is None:
+                continue
+            descriptions.append(description.split(" — ")[0][:120])
+        if not descriptions:
+            return match.group(0)
+        shown = "; ".join(descriptions[:6])
+        more = f" … (всего {len(descriptions)})" if len(descriptions) > 6 else ""
+        return f"темы программы ({match.group(0)}): {shown}{more}"
+
+    text = re.sub(
+        r"(?<![\w-])([\u0421C\u0410A])-?(\d+)\s*[-–—]\s*[\u0421C\u0410A]?-?(\d+)(?![\w-])",
+        expand_range,
+        text,
+    )
+
     def substitute(match: re.Match) -> str:
-        token = match.group(0)
+        token = match.group(0).translate(_HOMOGLYPHS)
         replacement = replacements.get(token) or replacements.get(token.upper())
-        return replacement if replacement else token
+        return replacement if replacement else match.group(0)
 
     return _EVIDENCE_TOKEN.sub(substitute, text)
 

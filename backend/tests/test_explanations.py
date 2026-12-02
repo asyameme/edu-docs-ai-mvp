@@ -81,3 +81,37 @@ def test_r05_title_mismatch_explains_both_numbers():
     assert "на титуле" in mismatch.evidence["explanation"]
     assert "7" in mismatch.evidence["explanation"] and "6" in mismatch.evidence["explanation"]
     assert "Расхождение: 1 ЗЕТ" in mismatch.evidence["explanation"]
+
+
+def test_r11_humanizer_resolves_ranges_and_cyrillic_codes():
+    from worker.validation.semantic_rpd import _humanise_evidence_ids
+
+    course_items = [
+        {"id": f"C{number:03d}", "topic": f"Тема номер {number}", "activity": "лекции"}
+        for number in range(1, 10)
+    ]
+    assessment = [
+        {"id": "A008", "indicator_code": "ПКА-1.1",
+         "indicator_text": "Понимает математический аппарат",
+         "assessment_tool": "Контрольные работы"},
+        {"id": "A009", "indicator_code": "ПКА-1.1",
+         "indicator_text": "Понимает современный математический аппарат",
+         "assessment_tool": "Вопросы к экзамену"},
+    ]
+    text = ("Раздел 2 содержит темы (C001-C009). В разделе 3 индикаторы "
+            "(А008, А009) и отдельная тема C002.")
+
+    humanized = _humanise_evidence_ids(text, course_items, assessment)
+
+    # Диапазон назван и раскрыт списком тем; одиночные коды заменены.
+    assert "темы программы (C001-C009)" in humanized
+    # Вне названия самого диапазона одиночных кодов не остаётся.
+    without_label = humanized.replace("темы программы (C001-C009)", "")
+    assert "C00" not in without_label
+    assert "А008" not in without_label
+    assert "А009" not in without_label
+    assert "Вопросы к экзамену» — индикатор ПКА-1.1" in without_label
+    assert "«Тема номер 1» (лекции)" in humanized
+    # Длинное перечисление обрезается с честным счётчиком.
+    assert "всего 9" in humanized
+    assert "«Контрольные работы» — индикатор ПКА-1.1" in humanized
