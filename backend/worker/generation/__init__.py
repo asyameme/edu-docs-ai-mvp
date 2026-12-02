@@ -5,10 +5,11 @@ from .docx_patch import (
     DocxPatchError,
     RowInsertion,
     RowRemoval,
+    insert_table_rows,
     patch_docx_bytes,
     read_area_text,
     read_row_cells,
-    insert_table_rows,
+    read_table_cells,
     remove_table_rows,
 )
 from .generator import SourceDocx, generate_docx_package, generate_program_package
@@ -74,6 +75,7 @@ __all__ = [
     "read_area_text",
     "read_matrix_xlsx",
     "read_row_cells",
+    "read_table_cells",
     "insert_table_rows",
     "remove_table_rows",
     "resolve_planned_patches",
