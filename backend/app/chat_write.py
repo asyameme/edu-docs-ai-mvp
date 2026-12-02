@@ -18,6 +18,7 @@ from worker.agent.contracts import ChangeProposal
 from worker.agent.proposal_apply import (
     ProposalApplicationError,
     apply_change,
+    expand_profile_siblings,
     plan_approved_changes,
     recalculate_calculated_totals,
     touched_document_ids,
@@ -87,6 +88,7 @@ class ChatWriteRepository:
                 )
                 try:
                     changes = plan_approved_changes(snapshot, proposal)
+                    changes = expand_profile_siblings(snapshot, changes)
                 except ProposalApplicationError as error:
                     raise DomainError(422, str(error)) from error
                 # Правка, которую нельзя записать в исходный документ (значение
